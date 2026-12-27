@@ -1,0 +1,58 @@
+name: Patch App Icon and Publish Release
+
+on:
+  workflow_run:
+    workflows: ["Build Alice in Cradle iOS IPA"]
+    types:
+      - completed
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  patch-and-publish:
+    if: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download built IPA artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          ok=0
+          for i in 1 2 3 4; do
+            if gh run download "${{ github.event.workflow_run.id }}" --repo "${{ github.repository }}" --name AliceInCradle_v0.30i_iOS --dir dist; then ok=1; break; fi
+            echo "artifact download attempt $i failed, retrying in 15s..."
+            sleep 15
+          done
+          if [ "$ok" != "1" ]; then echo "::error::artifact download failed"; exit 1; fi
+          IPA=$(find dist -maxdepth 3 -name '*.ipa' | head -n 1)
+          test -n "$IPA"
+          echo "IPA_PATH=$IPA" >> "$GITHUB_ENV"
+          ls -lh "$IPA"
+
+      - name: Patch custom app icon into IPA
+        run: python3 scripts/patch-app-icon.py "$IPA_PATH"
+
+      - name: Publish IPA to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="ipa-v0.30i-20261227-r3"
+          if ! gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release create "$TAG" "$IPA_PATH" \
+              --repo "${{ github.repository }}" \
+              --target "${{ github.event.workflow_run.head_sha }}" \
+              --title "AliceInCradle v0.30i iOS IPA (unsigned, r3, custom icon)" \
+              --notes "Built from run ${{ github.event.workflow_run.id }} (commit ${{ github.event.workflow_run.head_sha }}); app icon patched by scripts/patch-app-icon.py. Unsigned - sign it yourself (e.g. Sideloadly)."
+          else
+            gh release upload "$TAG" "$IPA_PATH" --clobber --repo "${{ github.repository }}"
+          fi
