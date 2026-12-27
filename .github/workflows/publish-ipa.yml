@@ -1,0 +1,34 @@
+name: Publish IPA Artifact to Release
+
+on:
+  push:
+    paths:
+      - .github/workflows/publish-ipa.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Download artifact from build run 52099750893
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p dist
+          gh run download 52099750893 --repo "${{ github.repository }}" --name AliceInCradle_v0.30i_iOS --dir dist
+          find dist -type f -exec ls -lh {} \;
+
+      - name: Publish as GitHub Release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          find dist -maxdepth 3 -type f -print0 | xargs -0 gh release create ipa-v0.30i-20261227 \
+            --repo "${{ github.repository }}" \
+            --target "${{ github.sha }}" \
+            --title "AliceInCradle v0.30i iOS IPA (unsigned)" \
+            --notes "Public copy of Actions artifact 17973776987 from run 52099750893 (sha256 b79e1882bfc7c0ae8f1bb4e4e7eb6e6270ffdc51356acedc2a766844ada5e022)."
