@@ -15,20 +15,20 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - name: Download artifact from build run 52099750893
+      - name: Download artifact from build run 52113373823
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p dist
-          gh run download 52099750893 --repo "${{ github.repository }}" --name AliceInCradle_v0.30i_iOS --dir dist
+          gh run download 52113373823 --repo "${{ github.repository }}" --name AliceInCradle_v0.30i_iOS --dir dist
           find dist -type f -exec ls -lh {} \;
 
       - name: Publish as GitHub Release asset
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          find dist -maxdepth 3 -type f -print0 | xargs -0 gh release create ipa-v0.30i-20261227 \
+          find dist -maxdepth 3 -type f -print0 | xargs -0 gh release create ipa-v0.30i-20261227-r2 \
             --repo "${{ github.repository }}" \
             --target "${{ github.sha }}" \
-            --title "AliceInCradle v0.30i iOS IPA (unsigned)" \
-            --notes "Public copy of Actions artifact 17973776987 from run 52099750893 (sha256 b79e1882bfc7c0ae8f1bb4e4e7eb6e6270ffdc51356acedc2a766844ada5e022)."
+            --title "AliceInCradle v0.30i iOS IPA (unsigned, r2)" \
+            --notes "Public copy of Actions artifact 17979596889 from run 52113373823 (sha256 2af0d08c62b11d26a1101c4a858c027e6ca3a4a54f8b0af6e42bde14b6b582e6)."
