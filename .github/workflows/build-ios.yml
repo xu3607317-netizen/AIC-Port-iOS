@@ -37,6 +37,9 @@ jobs:
       - name: Execute iOS Port Build Pipeline
         run: bash scripts/build-ios.sh
 
+      - name: Patch App Icon into IPA
+        run: python3 scripts/patch-app-icon.py artifacts/AliceInCradle_v0.30i_iOS_Unsigned.ipa
+
       - name: Upload iOS IPA Artifact
         uses: actions/upload-artifact@v4
         with:
