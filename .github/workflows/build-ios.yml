@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-ios:
@@ -41,8 +41,27 @@ jobs:
         run: python3 scripts/patch-app-icon.py artifacts/AliceInCradle_v0.30i_iOS_Unsigned.ipa
 
       - name: Upload iOS IPA Artifact
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: AliceInCradle_v0.30i_iOS
           path: artifacts/*.ipa
           if-no-files-found: error
+
+      - name: Publish IPA to GitHub Release (retry)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          IPA="artifacts/AliceInCradle_v0.30i_iOS_Unsigned.ipa"
+          TAG="build-latest"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "Alice in Cradle v0.30i iOS (unsigned IPA)" --notes "Unsigned IPA with custom app icon; sign it yourself (e.g. Sideloadly)."
+          fi
+          ok=0
+          for i in 1 2 3 4; do
+            if gh release upload "$TAG" "$IPA" --clobber; then ok=1; break; fi
+            echo "release upload attempt $i failed, retrying in 15s..."
+            sleep 15
+          done
+          if [ "$ok" != "1" ]; then echo "::error::release upload failed after retries"; exit 1; fi
