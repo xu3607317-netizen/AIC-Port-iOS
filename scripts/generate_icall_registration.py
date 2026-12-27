@@ -1,7 +1,24 @@
 #!/usr/bin/env python3
 """
 Generate UnityICallRegistration.cpp by inspecting libiPhone-lib.a for all
-defined internal call (icall) registration symbols (_Register_*).
+defined engine internal-call (icall) registration functions.
+
+Unity 2022.3's iOS playback engine (libiPhone-lib.a) exports one registration
+function per engine icall as a C++ symbol, e.g.:
+
+    __Z49Register_UnityEngine_DebugLogHandler_Internal_Logv
+        -> void Register_UnityEngine_DebugLogHandler_Internal_Log()
+    __Z37Register_UnityEngine_Screen_get_widthv
+        -> void Register_UnityEngine_Screen_get_width()
+
+(Old Unity versions used plain C symbols named _Register_*; both forms are
+accepted here.)
+
+The generated file implements RegisterAllStrippedInternalCalls() (C++ linkage,
+matching __Z32RegisterAllStrippedInternalCallsv), which libiPhone-lib.a calls
+during UnityInitRuntime to register every engine icall with IL2CPP. If that
+function body is empty the runtime has no engine internal calls and the app
+crashes right after launch.
 """
 
 import os
@@ -9,6 +26,33 @@ import sys
 import subprocess
 import re
 import argparse
+
+
+MANGLED_RE = re.compile(r"^__Z(\d+)Register_([A-Za-z0-9_]+)v$")
+LEGACY_RE = re.compile(r"^_Register_[A-Za-z0-9_]+$")
+
+
+def collect_symbols(raw_output):
+    symbols = set()
+    for line in raw_output.splitlines():
+        parts = line.strip().split()
+        if len(parts) < 2 or parts[-2] not in ("T", "t"):
+            continue
+        sym = parts[-1]
+
+        # C++ mangled: __Z<N>Register_<Name>v  ->  void Register_<Name>()
+        m = MANGLED_RE.match(sym)
+        if m:
+            func_name = "Register_" + m.group(2)
+            if len(func_name) == int(m.group(1)):
+                symbols.add(func_name)
+                continue
+
+        # Legacy C symbol: _Register_<Name>  ->  Register_<Name>()
+        if LEGACY_RE.match(sym):
+            symbols.add(sym[1:])
+    return symbols
+
 
 def main():
     parser = argparse.ArgumentParser(description="Generate Unity icall registration source from libiPhone-lib.a")
@@ -40,7 +84,7 @@ def main():
         [nm_bin, "-arch", "arm64", "-gU", lib_path],
         [nm_bin, "-gU", lib_path],
         [nm_bin, "-arch", "arm64", "-g", lib_path],
-        [nm_bin, "-g", lib_path]
+        [nm_bin, "-g", lib_path],
     ]:
         if args.verbose:
             print(f"[*] Trying: {' '.join(cmd_args)}")
@@ -55,23 +99,17 @@ def main():
         print(f"::error::Failed to extract symbols from {lib_path} using {nm_bin}", file=sys.stderr)
         sys.exit(1)
 
-    symbols = set()
-    for line in raw_output.splitlines():
-        parts = line.strip().split()
-        if len(parts) >= 2 and parts[-2] in ("T", "t"):
-            sym = parts[-1]
-            if sym.startswith("_Register_") and re.match(r"^_Register_[A-Za-z0-9_]+$", sym):
-                func_name = sym[1:]
-                symbols.add(func_name)
-
-    sorted_funcs = sorted(list(symbols))
+    symbols = collect_symbols(raw_output)
+    sorted_funcs = sorted(symbols)
     print(f"[+] Found {len(sorted_funcs)} internal call registration symbols in {os.path.basename(lib_path)}")
 
     if len(sorted_funcs) == 0:
-        print("::warning::No _Register_ symbols matched! Internal call dispatch may be incomplete.")
+        print("::error::No Register_* icall registration symbols matched! "
+              "Refusing to generate an empty UnityICallRegistration.cpp.", file=sys.stderr)
+        sys.exit(1)
 
     chunk_size = 200
-    num_chunks = (len(sorted_funcs) + chunk_size - 1) // chunk_size if sorted_funcs else 1
+    num_chunks = (len(sorted_funcs) + chunk_size - 1) // chunk_size
 
     lines = []
     lines.append("// ============================================================================")
@@ -79,31 +117,31 @@ def main():
     lines.append(f"// Generated from: {os.path.basename(lib_path)}")
     lines.append(f"// Total icall registration functions: {len(sorted_funcs)}")
     lines.append("// ============================================================================\n")
-    lines.append("#include <stddef.h>\n")
-
-    lines.append('extern "C" {')
-    for func in sorted_funcs:
-        lines.append(f"    void {func}();")
-    lines.append("}\n")
 
     for chunk_idx in range(num_chunks):
-        chunk_funcs = sorted_funcs[chunk_idx * chunk_size : (chunk_idx + 1) * chunk_size]
-        lines.append(f"static void RegisterInternalCalls_Chunk_{chunk_idx}()\n{{")
+        chunk_funcs = sorted_funcs[chunk_idx * chunk_size:(chunk_idx + 1) * chunk_size]
+        lines.append(f"static void RegisterInternalCalls_Chunk_{chunk_idx}()")
+        lines.append("{")
         for func in chunk_funcs:
+            lines.append(f"    void {func}();")
             lines.append(f"    {func}();")
         lines.append("}\n")
 
-    # void RegisterAllStrippedInternalCalls() must have C++ linkage to match __Z32RegisterAllStrippedInternalCallsv
-    lines.append("void RegisterAllStrippedInternalCalls()\n{")
+    # void RegisterAllStrippedInternalCalls() must keep C++ linkage to match
+    # the undefined symbol __Z32RegisterAllStrippedInternalCallsv in libiPhone-lib.a
+    lines.append("void RegisterAllStrippedInternalCalls()")
+    lines.append("{")
     for chunk_idx in range(num_chunks):
         lines.append(f"    RegisterInternalCalls_Chunk_{chunk_idx}();")
-    lines.append("}\n")
+    lines.append("}")
+    lines.append("")
 
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     with open(out_path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines))
 
     print(f"[+] Generated {out_path} ({os.path.getsize(out_path)} bytes, {num_chunks} chunks)")
+
 
 if __name__ == "__main__":
     main()
