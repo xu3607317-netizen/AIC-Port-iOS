@@ -1,0 +1,20 @@
+name: Probe Hosted Runners
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  probe-ubuntu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - run: echo ok-ubuntu && uname -a
+
+  probe-macos15:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - run: echo ok-macos15 && uname -a
